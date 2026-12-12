@@ -14,25 +14,9 @@ from config import *
 class DVCDataset(Dataset):
     def __init__(self, split, tokenizer, max_tries=10, noise_rate=0.15, pose_augment=False, stride_ratio=0.5, 
                  min_events=1, max_events=10, max_event_tokens=20, max_window_tokens=128, load_by='window', seed=42):
-        '''
-        PyTorch Dataset for DVC with on-the-fly sliding window sampling.
-        Args:
-            split: 'train', 'val', or 'test'
-            tokenizer: HuggingFace tokenizer for text processing
-            max_tries: Max resamples for train windows with < min_events. Only used in train.
-            noise_rate: Probability of masking tokens in the paragraph during training, used for Contrastive Learning.
-            pose_augment: Whether to apply pose augmentation from GISLR competition's best solution (train only).
-            stride_ratio: For val/test sequential sampling (e.g., 0.5 for 50% overlap). Only used in val/test.
-            min_events: Min full events (subtitles) in a window
-            max_events: Max full events (subtitles) in a window
-            max_event_tokens: Max caption token length for padding/truncation
-            max_window_tokens: Max paragraph token length in a window for padding/truncation
-            load_by: 'window' (default) or 'video' - whether to
-                     load poses per window and concatenate or 
-                     load full video poses at once and slice
-            seed: For reproducibility in random sampling
-        '''
-        # assert split in ['train', 'val', 'test'], f"Split must be 'train', 'val', or 'test', but got {split}"
+       
+
+       
         self.split = split
         self.tokenizer = tokenizer
         self.window_size_frames = int(WINDOW_DURATION_SECONDS * FPS)
@@ -40,7 +24,7 @@ class DVCDataset(Dataset):
         self.max_tries = max_tries
         self.noise_rate = noise_rate
         self.pose_augment = pose_augment if split == 'train' else False
-        self.stride = int(self.window_size_frames * stride_ratio)
+        self.stride = max(1, int(self.window_size_frames * stride_ratio))
         
         self.min_events = min_events
         self.max_events = max_events
@@ -65,7 +49,7 @@ class DVCDataset(Dataset):
                 splits = json.load(f)
         except FileNotFoundError:
             print('Error: Metadata file not found at', SUBSET_JSON)
-            print('Please ensure the SUBSET_JSON path in config.py is correct.')
+            raise
 
         video_ids = splits.get(split, [])
         if not video_ids: 
@@ -99,9 +83,9 @@ class DVCDataset(Dataset):
             if self.split != 'train': # For val/test: count fixed, overlapping windows
                 # Window starts: fixed stride, PLUS full right-edge coverage: Short streams get 1 window covering the whole stream (padded downstream), 
                 # and longer streams get a final right-aligned window [T - W, T] when the stride grid stops short of the stream end.
-                if total_frames <= self.window_size_frames:bwindow_starts = [0]
+                if total_frames <= self.window_size_frames: window_starts = [0]
                 else:
-                    window_starts = [s for s in range(0, total_frames, self.stride)bif s + self.window_size_frames <= total_frames]
+                    window_starts = [s for s in range(0, total_frames, self.stride) if s + self.window_size_frames <= total_frames]
                     if not window_starts or window_starts[-1] + self.window_size_frames < total_frames:
                         window_starts.append(total_frames - self.window_size_frames)
                         
@@ -123,7 +107,7 @@ class DVCDataset(Dataset):
                     })
 
     def __len__(self):
-        if self.split == 'train': return len(self.video_metadata) # For train: One per video (sampling random per getitem call)
+        if self.split == 'train': return len(self.video_metadata) * WINDOWS_PER_VIDEO # For train: One per video (sampling random per getitem call)
         return len(self.eval_windows) # For val/test: Number of sequential windows across all videos
         # eval_window_count = 0
         # for video_id in self.video_ids:
@@ -135,7 +119,7 @@ class DVCDataset(Dataset):
     def __getitem__(self, idx):
         # --- Random Sampling for Training ---
         if self.split == 'train': # idx is video index; sample random window
-            video_id = self.video_ids[idx]
+            video_id = self.video_ids[idx // WINDOWS_PER_VIDEO]
             max_start_frame = self.video_metadata[video_id]['total_frames'] - self.window_size_frames
             
             if max_start_frame <= 0: # Video shorter than window: take whole video (will be padded later)
@@ -160,6 +144,8 @@ class DVCDataset(Dataset):
                   f"=> Fallback: pick a window that guarantees events within [{self.min_events}, {self.max_events}] if possible, "
                   f"otherwise the closest window to this range within window size.")
             fallback_start, fallback_end = self._sample_densest_window(video_id)
+            if DATASET == 'PERSIAN' and self._count_valid_events(video_id, fallback_start, fallback_end) > self.max_events:
+                raise ValueError(f"Too many events in {video_id}; raise max_events or shorten window.")
             return self._get_window_data(video_id, fallback_start, fallback_end)
 
         # --- Fixed Window for Evaluation ---
@@ -257,6 +243,8 @@ class DVCDataset(Dataset):
             else: labels['masked_paragraph_tokens'] = labels['paragraph_tokens']
         
         # Convert to tensors
+        if DATASET == 'PERSIAN' and self._count_valid_events(video_id, window_start_frame, window_end_frame) > self.max_events:
+            raise ValueError(f"Too many events in {video_id}; cannot silently truncate references.")
         if labels['class_labels']:
             labels['class_labels'] = torch.tensor(labels['class_labels'], dtype=torch.long)
             labels['boxes'] = torch.tensor(labels['boxes'], dtype=torch.float)
@@ -482,7 +470,8 @@ def get_loader(
     
 if __name__ == '__main__':
     from transformers import AutoTokenizer
-    tokenizer = AutoTokenizer.from_pretrained(TRIMMED_TOKENIZER_DIR)
+    from persian_tokenizer import load_tokenizer
+    tokenizer = load_tokenizer()
     train_loader = get_loader('train', tokenizer=tokenizer, batch_size=4)
     
     for batch in train_loader:

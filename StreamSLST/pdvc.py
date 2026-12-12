@@ -370,7 +370,8 @@ if __name__ == '__main__':
     # Fetch 1 batch from Data loader
     max_events, max_event_tokens = 10, 12
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-    tokenizer = AutoTokenizer.from_pretrained(TRIMMED_TOKENIZER_DIR)
+    from persian_tokenizer import load_tokenizer
+    tokenizer = load_tokenizer()
     if tokenizer.mask_token is None: tokenizer.add_special_tokens({'mask_token': '[MASK]'})
     
     train_loader = get_loader(split='train', tokenizer=tokenizer, batch_size=4, max_events=max_events, max_event_tokens=max_event_tokens)

@@ -1,19 +1,5 @@
-'''
-Mode 1: Visual-Language Contrastive Pre-training (ImageBind-style)
-- Freeze: encoder, decoder, class_head, bbox_head, count_head, caption_head
-- Train: backbone + text encoder with 3-way contrastive loss:
-  * view1 <-> view2: Visual self-agreement (masked pose views)
-  * view1 <-> text: Cross-modal alignment
-  * view2 <-> text: Cross-modal alignment
-- Uses InfoNCE loss with in-batch negatives (temperature=0.07)
-> python main.py --mode 1 --num_train_epochs 50 --output_dir checkpoints/mode1
 
-Mode 2: Joint training (load mode 1 checkpoint, train everything)
-- Unfreeze everything (backbone, encoder, decoder, all heads)
-- Train all parameters with all losses (localization + captioning)
-- Uses the contrastive pre-trained backbone and text embeddings
-> python main.py --mode 2 --num_train_epochs 100 --mode1_checkpoint checkpoints/mode1/mode1_final --output_dir checkpoints/mode2
-'''
+
 import gc
 import os
 import torch
@@ -29,6 +15,7 @@ from loader import DVCDataset, trainer_collate_fn
 from pdvc import DeformableDetrForObjectDetection
 from captioners import LSTMCaptioner, MBartDecoderCaptioner
 from config import *
+from persian_tokenizer import load_tokenizer
 
 
 def is_bfloat16_supported(): # Checks if the current device supports bfloat16
@@ -154,8 +141,18 @@ def main():
         if model_args.with_box_refine == False:
             print('Warning: Directly use GT boxes for captioning, so all losses except caption loss will be disabled. Only use this for ablation studies.')
     
+    if DATASET == 'PERSIAN':
+        import json
+        from pathlib import Path
+        meta = json.loads((DATA_ROOT / 'metadata.json').read_text())
+        if meta['fps'] != FPS or meta['canvas'] != [WIDTH, HEIGHT] or meta['window_seconds'] != WINDOW_DURATION_SECONDS:
+            raise ValueError("Prepared dataset FPS/canvas/window does not match environment")
+        if data_args.max_events > model_args.num_queries:
+            raise ValueError("max_events must not exceed num_queries")
+        if training_args.mode == 1 and training_args.per_device_train_batch_size < 2:
+            raise ValueError("Mode 1 needs batch >= 2 per device")
     # Data Loading
-    tokenizer = AutoTokenizer.from_pretrained(TRIMMED_TOKENIZER_DIR)
+    tokenizer = load_tokenizer()
     train_dataset = DVCDataset(
         split='train', tokenizer=tokenizer, max_tries=data_args.max_tries, noise_rate=data_args.noise_rate, pose_augment=data_args.pose_augment, 
         min_events=data_args.min_events, max_events=data_args.max_events, max_window_tokens=data_args.max_window_tokens, 
@@ -235,6 +232,13 @@ def main():
         checkpoint_path = os.path.join(training_args.mode1_checkpoint, 'pytorch_model.bin')
         if os.path.exists(checkpoint_path):
             print(f'Loading mode 1 (contrastive) checkpoint from: {checkpoint_path}')
+            if DATASET == 'PERSIAN':
+                from hashlib import sha256
+                previous = json.loads(Path(training_args.mode1_checkpoint, 'persian_run.json').read_text())
+                expected_digest = sha256((Path(TRIMMED_TOKENIZER_DIR) / 'compact_vocab.json').read_bytes()).hexdigest()
+                if (previous['vocabulary_sha256'] != expected_digest or previous['fps'] != FPS or
+                    previous['window_seconds'] != WINDOW_DURATION_SECONDS or previous['backbone'] != BACKBONE or previous['mode'] != 1):
+                    raise ValueError("Mode 1 checkpoint incompatible with this run")
             state_dict = torch.load(checkpoint_path, map_location='cpu')
             
             # Handle potential key mismatches due to contrastive_mode difference
@@ -273,11 +277,25 @@ def main():
         data_collator=trainer_collate_fn,
         # callbacks=[EarlyStoppingCallback(early_stopping_patience=training_args.early_stopping_patience)],
     )
+    if DATASET == 'PERSIAN' and training_args.mode == 1 and training_args.per_device_train_batch_size < 2:
+        raise ValueError("Contrastive mode requires at least 2 samples per device (accumulation is not in-batch negatives).")
+    if DATASET == 'PERSIAN':
+        training_args.dataloader_drop_last = training_args.mode == 1
     trainer.train()
     
     # Save final model
     save_path = os.path.join(training_args.output_dir, f'mode{training_args.mode}_final')
     trainer.save_model(save_path)
+    if DATASET == 'PERSIAN' and trainer.is_world_process_zero():
+        import json
+        from dataclasses import asdict
+        from pathlib import Path
+        from hashlib import sha256
+        mapping = Path(TRIMMED_TOKENIZER_DIR) / 'compact_vocab.json'
+        manifest = dict(model=asdict(model_args), data=asdict(data_args),
+                        mode=training_args.mode, fps=FPS, window_seconds=WINDOW_DURATION_SECONDS,
+                        backbone=BACKBONE, vocabulary_sha256=sha256(mapping.read_bytes()).hexdigest())
+        Path(save_path, 'persian_run.json').write_text(json.dumps(manifest, indent=2))
     
     if getattr(training_args, 'local_rank', -1) in (-1, 0):
         print(f'\nMode {training_args.mode} training complete!')

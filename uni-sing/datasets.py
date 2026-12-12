@@ -412,7 +412,7 @@ class S2T_Dataset(Base_Dataset):
         self.raw_data = utils.load_dataset_file(path)
         self.phase = phase
 
-        if self.args.dataset == "CSL_Daily":
+        if self.args.dataset in ("CSL_Daily", "PERSIAN"):
             self.pose_dir = pose_dirs[args.dataset]
             self.rgb_dir = rgb_dirs[args.dataset]
             
@@ -470,7 +470,9 @@ class S2T_Dataset(Base_Dataset):
             start = 0
                 
         if duration > self.max_length:
-            tmp = sorted(random.sample(range(duration), k=self.max_length))
+            tmp = (np.linspace(0, duration - 1, self.max_length, dtype=int).tolist()
+                   if getattr(self, "phase", "train") != "train" else
+                   sorted(random.sample(range(duration), k=self.max_length)))
         else:
             tmp = list(range(duration))
         

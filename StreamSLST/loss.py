@@ -15,16 +15,8 @@ if is_accelerate_available():
     
     
 class ContrastiveLoss(nn.Module):
-    ''' InfoNCE-based 3-way contrastive loss for visual-language pretraining (ImageBind-style).
-    
-    Aligns 3 modalities using InfoNCE with in-batch negatives:
-    - view1 <-> view2: Visual self-agreement (masked pose views should match)
-    - view1 <-> text: Cross-modal alignment (visual to text)
-    - view2 <-> text: Cross-modal alignment (visual to text)
-    
-    For each anchor modality, we compute similarity to all samples in the batch,
-    treating the same-index sample as positive and all others as negatives.
-    '''
+
+
     def __init__(self, temperature=0.1):
         super().__init__()
         self.temperature = temperature
@@ -303,6 +295,9 @@ class PDVCLoss(ImageLoss):
             # token t1 and misalign every step. Keep t1.. -> target_tokens[:, :L]. (mBART path returns full L, skips this.)
             target_tokens = target_tokens[:, :source_logits.shape[1]]
         
+        if target_tokens.numel() == 0 or not (target_tokens != self.pad_token_id).any():
+            # Empty windows are legitimate background examples; mean NLL on zero targets is NaN.
+            return {'loss_caption': source_logits.sum() * 0.0}
         loss_caption = F.nll_loss(
             source_logits.reshape(-1, source_logits.shape[-1]),  # [batch_size * num_matched * L, vocab_size]
             target_tokens.reshape(-1),                           # [batch_size * num_matched * L]

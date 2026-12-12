@@ -78,7 +78,16 @@ elif DATASET == 'H2S':
     SYNTH_META = {'src_fps': 30.0, 'src_w': WIDTH, 'src_h': HEIGHT,
                   'pickle_dir': Path('data/How2Sign'), 'pose_dir_name': 'poses', 'label_prefix': 'labels',
                   'splits': {'train': 'train', 'test': 'test'}}  # no 'val' key by design
-else: raise ValueError(f"Unknown DATASET={DATASET!r}; expected one of BOBSL/PHOENIX/CSL/H2S")
+elif DATASET == 'PERSIAN':
+    DATA_ROOT = Path('data/PERSIAN')
+    POSE_ROOT = DATA_ROOT / 'poses'
+    SUBSET_JSON = DATA_ROOT / 'subset2episode.json'
+    VTT_DIR = DATA_ROOT / 'vtt'
+    MBART_NAME = 'facebook/mbart-large-50-many-to-many-mmt'
+    TGT_LANG = 'fa_IR'
+    TRIMMED_MBART_DIR = TRIMMED_TOKENIZER_DIR = os.environ.get('SLT_PERSIAN_MBART', 'captioners/trimmed_mbart_persian')
+    WIDTH, HEIGHT, FPS = 512, 512, 15
+else: raise ValueError(f"Unknown DATASET={DATASET!r}; expected one of BOBSL/PHOENIX/CSL/H2S/PERSIAN")
 
 # Optional data-root override for drop-in-layout variants of the active dataset (e.g. the clip-level baseline). Everything else -- tokenizer, language, fps, 
 # canvas -- stays as configured by DATASET above.
@@ -118,3 +127,14 @@ KPS_MODULES = {
     'mouth': {'kps_ids': MOUTH_IDS, 'kps_rel_range': (51, 59)},
     'face': {'kps_ids': FACE_IDS, 'kps_rel_range': (59, 77)},
 }
+if DATASET == 'PERSIAN':
+    WINDOW_DURATION_SECONDS = float(os.environ.get('SLT_WINDOW_SECONDS', '30'))
+    MIN_SUB_DURATION = 0.25
+    MAX_SUB_DURATION = WINDOW_DURATION_SECONDS
+    WINDOWS_PER_VIDEO = int(os.environ.get('SLT_WINDOWS_PER_VIDEO', '6'))
+    if WINDOWS_PER_VIDEO < 1 or WINDOW_DURATION_SECONDS <= 0:
+        raise ValueError("Invalid Persian window settings")
+    if BACKBONE != 'cosign':
+        raise ValueError("Persian baseline uses CoSign; MSKA needs a separate compatible checkpoint.")
+else:
+    WINDOWS_PER_VIDEO = 1

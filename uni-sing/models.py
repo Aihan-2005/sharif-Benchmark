@@ -101,7 +101,9 @@ class Uni_Sign(nn.Module):
         
         self.apply(self._init_weights)
         
-        if "CSL" in self.args.dataset:
+        if self.args.dataset == "PERSIAN":
+            self.lang = "Persian"
+        elif "CSL" in self.args.dataset:
             self.lang = 'Chinese'
         else:
             self.lang = 'English'
@@ -156,7 +158,7 @@ class Uni_Sign(nn.Module):
         enable_autocast = True
 
         if enable_autocast:
-            return torch.cuda.amp.autocast(dtype=dtype)
+            return contextlib.nullcontext()
         else:
             return contextlib.nullcontext()
 
@@ -203,7 +205,7 @@ class Uni_Sign(nn.Module):
         assert start == rgb_feat.shape[0]
         return gcn_feat
 
-    def forward(self, src_input, tgt_input):
+    def forward(self, src_input, tgt_input=None):
         # RGB branch forward
         if self.args.rgb_support:
             rgb_support_dict = {}
@@ -267,7 +269,7 @@ class Uni_Sign(nn.Module):
         inputs_embeds = self.pose_proj(inputs_embeds)
 
         prefix_token = self.mt5_tokenizer(
-                                [f"Translate sign language video to {self.lang}: "] * len(tgt_input["gt_sentence"]),
+                                [f"Translate sign language video to {self.lang}: "] * inputs_embeds.shape[0],
                                 padding="longest",
                                 truncation=True,
                                 return_tensors="pt",
@@ -279,11 +281,14 @@ class Uni_Sign(nn.Module):
         attention_mask = torch.cat([prefix_token['attention_mask'],
                                     src_input['attention_mask']], dim=1)
 
+        if tgt_input is None:
+            return {'inputs_embeds': inputs_embeds, 'attention_mask': attention_mask}
+
         tgt_input_tokenizer = self.mt5_tokenizer(tgt_input['gt_sentence'], 
                                                 return_tensors="pt", 
                                                 padding=True,
                                                 truncation=True,
-                                                max_length=50)
+                                                max_length=getattr(self.args, "max_target_length", 50))
             
         labels = tgt_input_tokenizer['input_ids']
         labels[labels == self.mt5_tokenizer.pad_token_id] = -100
