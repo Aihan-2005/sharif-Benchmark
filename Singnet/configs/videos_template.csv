@@ -1,0 +1,2 @@
+video_id,video_path,vtt_path,signer_id
+video_001,/absolute/path/video_001.mp4,/absolute/path/video_001.vtt,signer_01

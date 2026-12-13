@@ -1,0 +1,7 @@
+{
+  "signer_01": "train",
+  "signer_02": "train",
+  "signer_03": "train",
+  "signer_04": "val",
+  "signer_05": "test"
+}
