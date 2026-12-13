@@ -1,0 +1,4 @@
+video_id,signer_id,split,face_path,left_hand_path,right_hand_path,body_pose_path,timestamps_path,vtt_path
+video_001,signer_01,train,features/video_001/face.npy,features/video_001/left_hand.npy,features/video_001/right_hand.npy,features/video_001/body_pose.npy,features/video_001/timestamps.npy,annotations/video_001.vtt
+video_002,signer_02,valid,features/video_002/face.npy,features/video_002/left_hand.npy,features/video_002/right_hand.npy,features/video_002/body_pose.npy,features/video_002/timestamps.npy,annotations/video_002.vtt
+video_003,signer_03,test,features/video_003/face.npy,features/video_003/left_hand.npy,features/video_003/right_hand.npy,features/video_003/body_pose.npy,features/video_003/timestamps.npy,annotations/video_003.vtt
