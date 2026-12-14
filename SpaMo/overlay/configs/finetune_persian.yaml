@@ -1,0 +1,77 @@
+model:
+  target: spamo.t5_slt.FlanT5SLT
+  params:
+    lr: 1.0e-4
+    monitor: val/bleu4
+    model_name: google/mt5-base
+    cache_dir: ./models
+    inter_hidden: 768
+    input_size: 2048
+    beam_size: 4
+    max_frame_len: 512
+    max_txt_len: 128
+    frame_sample_rate: 1
+    prompt: "این ویدئوی زبان اشاره را به {} ترجمه کن."
+    metric_tokenizer: "none"
+    tuning_type: lora
+    lora_r: 8
+    lora_alpha: 16
+    lora_dropout: 0.1
+    fusion_mode: joint
+    warm_up_steps: 0
+    cross_modal_align: false
+    combined_loss: false
+    alpha: 0.1
+    use_in_context: false
+    num_in_context: 0
+
+lightning:
+  callback:
+    learning_rate_logger:
+      target: pytorch_lightning.callbacks.LearningRateMonitor
+      params:
+        logging_interval: step
+  trainer:
+    accumulate_grad_batches: 2
+    accelerator: gpu
+    devices: 1
+    max_epochs: 50
+    gradient_clip_val: 1.0
+    check_val_every_n_epoch: 1
+    precision: 16
+
+data:
+  target: dataset.datamodule.DataModuleFromConfig
+  params:
+    batch_size: 2
+    num_workers: 4
+    train:
+      target: dataset.persian_manifest.PersianManifestDataset
+      params:
+        manifest_path: ./data/manifest.csv
+        feature_root: ./data/features
+        mode: train
+        spatial: true
+        spatiotemporal: true
+        lang: Persian
+        max_frame_len: 512
+    validation:
+      target: dataset.persian_manifest.PersianManifestDataset
+      params:
+        manifest_path: ./data/manifest.csv
+        feature_root: ./data/features
+        mode: dev
+        spatial: true
+        spatiotemporal: true
+        lang: Persian
+        max_frame_len: 512
+    test:
+      target: dataset.persian_manifest.PersianManifestDataset
+      params:
+        manifest_path: ./data/manifest.csv
+        feature_root: ./data/features
+        mode: test
+        spatial: true
+        spatiotemporal: true
+        lang: Persian
+        max_frame_len: 512

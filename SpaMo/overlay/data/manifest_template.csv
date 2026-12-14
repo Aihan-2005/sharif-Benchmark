@@ -1,0 +1,4 @@
+id,video_path,text,split
+clip_0001,videos/clip_0001.mp4,سلام حال شما چطور است؟,train
+clip_0002,videos/clip_0002.mp4,امروز هوا خوب است.,dev
+clip_0003,videos/clip_0003.mp4,از دیدن شما خوشحالم.,test
