@@ -2,24 +2,8 @@ import numpy as np
 
 class Graph:
     def __init__(self, layout='hand21', strategy='uniform', max_hop=1, dilation=1):
-        '''The Graph to model the skeletons extracted by the DWPose
-    
-        Args:
-            strategy (string): must be one of the follow candidates
-            - uniform: Uniform Labeling
-            - distance: Distance Partitioning
-            - spatial: Spatial Configuration
-            For more information, please refer to the section 'Partition Strategies' in our paper (https://arxiv.org/abs/1801.07455).
-            
-            layout (string): must be one of the follow candidates
-            - hand: 21 joints as defined in the DWPose model
-            - body: 9 joints as defined in the Body model
-            - mouth: 8 joints as defined in the Mouth model
-            - face: 18 joints as defined in the Face model
 
-            max_hop (int): the maximal distance between 2 connected nodes
-            dilation (int): controls the spacing between the kernel points
-        '''
+
         self.max_hop = max_hop
         self.dilation = dilation
         self.get_edge(layout)

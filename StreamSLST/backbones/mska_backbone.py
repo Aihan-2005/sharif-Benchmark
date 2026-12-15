@@ -1,29 +1,5 @@
-'''MSKA pose-encoder backbone (gloss-free path).
 
-Vendored from MSKA's recognition.py — DSTA / STAttentionBlock / PositionalEncoding only,
-WITHOUT the gloss VisualHead, CTC loss, or translation network. Loads the pose-encoder
-weights from the released MSKA SLT checkpoint by filtering keys with the prefix
-`recognition_network.visual_backbone_keypoint.`.
 
-Why gloss-free safe: MSKA's checkpoint was trained with gloss CTC supervision. We import only
-the pose representation (no gloss vocab, no CTC head, no gloss-conditioned translator).
-Gloss is never seen at training time of StreamSLST or at inference. Same legitimacy logic
-as ImageNet pretraining for non-classification downstreams.
-
-Input contract: (B, T, 133, 3) — full COCO-WholeBody-133 in pixel coords.
-                We normalize to MSKA's expected range internally (x/=W, (h-y)/h, then [-1,1]).
-Output contract: (B, T, hidden_size) — temporally upsampled back to T to match CoSign1s
-                contract used by gfslt_models.py / pdvc.py.
-
-Usage (drop-in replacement for CoSign1s in PoseFeatureExtractor):
-    from backbones.mska_backbone import MSKABackbone
-    backbone = MSKABackbone(hidden_size=1024, ckpt_path='checkpoints/mska.pth', canvas_w=210, canvas_h=260, num_frame=400)
-    feats = backbone(poses)   # poses: (B, T, 133, 3) raw pixel coords
-
-Reference:
-  Wang et al., "Multi-stream keypoint attention network for sign language recognition and
-  translation", arXiv:2405.05672. https://github.com/sutwangyan/MSKA
-'''
 import math
 import numpy as np
 from typing import Optional

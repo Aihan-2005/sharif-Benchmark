@@ -17,7 +17,6 @@ from deformable_detr.attention import TemporalMSDA
 from captioners import LSTMCaptioner, MBartDecoderCaptioner
 from config import TGT_LANG, TRIMMED_TOKENIZER_DIR
 from loss import DeformableDetrHungarianMatcher, DeformableDetrForObjectDetectionLoss, ContrastiveLoss
-from utils import ensure_cw_format
 from test import debug_variance
 
 
@@ -192,6 +191,12 @@ class DeformableDetrForObjectDetection(DeformableDetrPreTrainedModel):
         # if labels is not None: # Ensure targets provide (center,width). If start/end (s<e & min>=0) provided, convert here
         #     labels: list[dict] = [{**l, 'boxes': ensure_cw_format(l['boxes'])} for l in labels]
         return_dict = return_dict if return_dict is not None else self.config.use_return_dict
+
+        if self.training and self.contrastive_mode and labels is not None:
+            # Stage 1 has no detection/caption objective. Avoid allocating their logits.
+            a, b = self.transformer.backbone(pixel_values)
+            parts = self.contrastive_loss(a, b, text_emb=self._encode_text(labels), visual_mask=pixel_mask)
+            return DeformableDetrObjectDetectionOutput(loss=parts["loss_contrastive"], loss_dict=parts)
 
         # Send images through DETR base model to obtain encoder + decoder outputs
         transformer_outputs = self.transformer(

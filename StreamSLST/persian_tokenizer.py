@@ -1,5 +1,8 @@
 """Compact mBART50 vocabulary, preserving pretrained rows and StreamSLST's cc25 label layout."""
 import json
+from hashlib import sha256
+from copy import deepcopy
+from transformers import MBartForConditionalGeneration
 from pathlib import Path
 import torch
 from transformers import AutoTokenizer, MBartForCausalLM
@@ -11,6 +14,8 @@ class CompactPersianTokenizer:
         path = Path(path)
         self.base = AutoTokenizer.from_pretrained(path / "base_tokenizer", use_fast=False,
                                                    src_lang=TGT_LANG, tgt_lang=TGT_LANG)
+        if self.base.bos_token_id is None:
+            self.base.bos_token = "<s>"
         self.old = json.loads((path / "compact_vocab.json").read_text())
         self.new = {old: new for new, old in enumerate(self.old)}
         self.vocab_size = len(self.old)
@@ -69,24 +74,36 @@ def load_tokenizer():
     return AutoTokenizer.from_pretrained(TRIMMED_TOKENIZER_DIR)
 
 
+def train_digest(texts):
+    return sha256(json.dumps(sorted(texts), ensure_ascii=False).encode()).hexdigest()
+
+
 def build_compact_bundle(texts):
     target = Path(TRIMMED_TOKENIZER_DIR)
     if (target / "compact_vocab.json").exists():
         raise FileExistsError(f"{target} exists; use a new SLT_PERSIAN_MBART directory")
     base = AutoTokenizer.from_pretrained(MBART_NAME, use_fast=False, src_lang=TGT_LANG, tgt_lang=TGT_LANG)
+    if base.bos_token_id is None:
+        base.bos_token = "<s>"  # mBART-50 slow tokenizer exposes this as cls_token
     ids = {getattr(base, k+"_token_id") for k in ("bos", "eos", "pad", "unk", "mask")}
     ids.add(base.lang_code_to_id[TGT_LANG])
     for sentence in texts:
         ids.update(base.encode(sentence, add_special_tokens=False))
     old = sorted(ids)
     mapping = {i: j for j, i in enumerate(old)}
-    model = MBartForCausalLM.from_pretrained(MBART_NAME)
-    input_rows = model.get_input_embeddings().weight.detach()[old].clone()
-    output_rows = model.get_output_embeddings().weight.detach()[old].clone()
-    model.resize_token_embeddings(len(old), mean_resizing=False)
+    source = MBartForConditionalGeneration.from_pretrained(MBART_NAME)
+    cfg = deepcopy(source.config)
+    cfg.vocab_size = len(old)
+    cfg.is_encoder_decoder = False
+    cfg.is_decoder = True
+    cfg.max_length, cfg.num_beams = 20, 1
+    model = MBartForCausalLM(cfg)
+    state = source.model.decoder.state_dict()
+    state["embed_tokens.weight"] = state["embed_tokens.weight"][old]
+    model.model.decoder.load_state_dict(state, strict=True)
     with torch.no_grad():
-        model.get_input_embeddings().weight.copy_(input_rows)
-        model.get_output_embeddings().weight.copy_(output_rows)
+        model.get_output_embeddings().weight.copy_(source.get_output_embeddings().weight[old])
+    del state, source
     for cfg in (model.config, model.generation_config):
         for key in ("bos", "eos", "pad"):
             setattr(cfg, key+"_token_id", mapping[getattr(base, key+"_token_id")])
@@ -98,5 +115,6 @@ def build_compact_bundle(texts):
     target.mkdir(parents=True, exist_ok=True)
     base.save_pretrained(target / "base_tokenizer")
     model.save_pretrained(TRIMMED_MBART_DIR)
+    (target / "train.sha256").write_text(train_digest(texts))
     (target / "compact_vocab.json").write_text(json.dumps(old))
     print(f"Saved {len(old)} token rows from {MBART_NAME}")

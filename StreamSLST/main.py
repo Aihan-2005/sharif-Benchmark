@@ -131,6 +131,15 @@ def handle_key_mismatches(state_dict, model_state):
     return filtered_state
     
 
+class FiniteTrainer(Trainer):
+    def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
+        loss, outputs = super().compute_loss(model, inputs, return_outputs=True,
+                                             num_items_in_batch=num_items_in_batch)
+        if not torch.isfinite(loss).all():
+            raise FloatingPointError(f"Non-finite loss at step {self.state.global_step}; check poses and precision")
+        return (loss, outputs) if return_outputs else loss
+
+
 def main():
     parser = HfArgumentParser((ModelArguments, DataArguments, CustomTrainingArguments))
     model_args, data_args, training_args = parser.parse_args_into_dataclasses()
@@ -144,6 +153,8 @@ def main():
     if DATASET == 'PERSIAN':
         import json
         from pathlib import Path
+        if (DATA_ROOT / '.incomplete').exists():
+            raise ValueError("Incomplete data preparation")
         meta = json.loads((DATA_ROOT / 'metadata.json').read_text())
         if meta['fps'] != FPS or meta['canvas'] != [WIDTH, HEIGHT] or meta['window_seconds'] != WINDOW_DURATION_SECONDS:
             raise ValueError("Prepared dataset FPS/canvas/window does not match environment")
@@ -151,6 +162,8 @@ def main():
             raise ValueError("max_events must not exceed num_queries")
         if training_args.mode == 1 and training_args.per_device_train_batch_size < 2:
             raise ValueError("Mode 1 needs batch >= 2 per device")
+        if training_args.mode not in (1, 2) or training_args.save_safetensors:
+            raise ValueError('Use mode 1/2 and save_safetensors=False for Persian')
     # Data Loading
     tokenizer = load_tokenizer()
     train_dataset = DVCDataset(
@@ -158,6 +171,17 @@ def main():
         min_events=data_args.min_events, max_events=data_args.max_events, max_window_tokens=data_args.max_window_tokens, 
         max_event_tokens=data_args.max_event_tokens, load_by=data_args.load_by, seed=training_args.seed
     )
+    if DATASET == 'PERSIAN':
+        from persian_tokenizer import train_digest
+        from dataclasses import asdict
+        from hashlib import sha256
+        if training_args.mode == 1 and len(train_dataset) < training_args.per_device_train_batch_size:
+            raise ValueError("Not enough windows for a full contrastive batch")
+        texts = [s["text"] for m in train_dataset.video_metadata.values() for s in m["subtitles"]]
+        digest = train_digest(texts)
+        if digest != (Path(TRIMMED_TOKENIZER_DIR) / "train.sha256").read_text().strip():
+            raise ValueError("Stale compact vocabulary: train subtitles have changed")
+        split_digest = sha256(SUBSET_JSON.read_bytes()).hexdigest()
     # val_dataset = DVCDataset(
     #     split='val', tokenizer=tokenizer, pose_augment=False, stride_ratio=data_args.stride_ratio, 
     #     min_events=data_args.min_events, max_events=data_args.max_events, max_event_tokens=data_args.max_event_tokens, 
@@ -236,15 +260,20 @@ def main():
                 from hashlib import sha256
                 previous = json.loads(Path(training_args.mode1_checkpoint, 'persian_run.json').read_text())
                 expected_digest = sha256((Path(TRIMMED_TOKENIZER_DIR) / 'compact_vocab.json').read_bytes()).hexdigest()
-                if (previous['vocabulary_sha256'] != expected_digest or previous['fps'] != FPS or
+                if (previous.get("train_sha256") != digest or previous.get("splits_sha256") != split_digest or
+                    previous['model'] != asdict(model_args) or previous['data'] != asdict(data_args) or
+                    previous['vocabulary_sha256'] != expected_digest or previous['fps'] != FPS or
                     previous['window_seconds'] != WINDOW_DURATION_SECONDS or previous['backbone'] != BACKBONE or previous['mode'] != 1):
                     raise ValueError("Mode 1 checkpoint incompatible with this run")
             state_dict = torch.load(checkpoint_path, map_location='cpu')
             
             # Handle potential key mismatches due to contrastive_mode difference
             filtered_state = handle_key_mismatches(state_dict, model.state_dict())
-            model.load_state_dict(filtered_state, strict=False)
-            print(f'Loaded {len(filtered_state)}/{len(state_dict)} parameters from mode 1')
+            result = model.load_state_dict(filtered_state, strict=False)
+            if DATASET == 'PERSIAN' and any(k.startswith('transformer.backbone.') for k in result.missing_keys):
+                raise ValueError("Incomplete backbone transfer")
+            del filtered_state, state_dict
+            print(f'Loaded mode 1 weights; missing keys: {len(result.missing_keys)}')
         else: raise FileNotFoundError(f'Mode 1 checkpoint not found: {checkpoint_path}')
     
     # Setup freezing based on mode
@@ -265,11 +294,12 @@ def main():
     
     # Move to device
     if training_args._n_gpu <= 1:
-        device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+        device = training_args.device
         model.to(device)
 
     # Trainer Setup
-    trainer = Trainer(
+    trainer_class = FiniteTrainer if DATASET == 'PERSIAN' else Trainer
+    trainer = trainer_class(
         model=model,
         args=training_args,
         train_dataset=train_dataset,
@@ -281,7 +311,7 @@ def main():
         raise ValueError("Contrastive mode requires at least 2 samples per device (accumulation is not in-batch negatives).")
     if DATASET == 'PERSIAN':
         training_args.dataloader_drop_last = training_args.mode == 1
-    trainer.train()
+    trainer.train(resume_from_checkpoint=training_args.resume_from_checkpoint or None)
     
     # Save final model
     save_path = os.path.join(training_args.output_dir, f'mode{training_args.mode}_final')
@@ -292,7 +322,7 @@ def main():
         from pathlib import Path
         from hashlib import sha256
         mapping = Path(TRIMMED_TOKENIZER_DIR) / 'compact_vocab.json'
-        manifest = dict(model=asdict(model_args), data=asdict(data_args),
+        manifest = dict(train_sha256=digest, splits_sha256=split_digest, model=asdict(model_args), data=asdict(data_args),
                         mode=training_args.mode, fps=FPS, window_seconds=WINDOW_DURATION_SECONDS,
                         backbone=BACKBONE, vocabulary_sha256=sha256(mapping.read_bytes()).hexdigest())
         Path(save_path, 'persian_run.json').write_text(json.dumps(manifest, indent=2))

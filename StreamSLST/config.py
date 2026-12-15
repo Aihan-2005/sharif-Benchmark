@@ -83,7 +83,7 @@ elif DATASET == 'PERSIAN':
     POSE_ROOT = DATA_ROOT / 'poses'
     SUBSET_JSON = DATA_ROOT / 'subset2episode.json'
     VTT_DIR = DATA_ROOT / 'vtt'
-    MBART_NAME = 'facebook/mbart-large-50-many-to-many-mmt'
+    MBART_NAME = os.environ.get('SLT_MBART_SOURCE', 'facebook/mbart-large-50-many-to-many-mmt')
     TGT_LANG = 'fa_IR'
     TRIMMED_MBART_DIR = TRIMMED_TOKENIZER_DIR = os.environ.get('SLT_PERSIAN_MBART', 'captioners/trimmed_mbart_persian')
     WIDTH, HEIGHT, FPS = 512, 512, 15

@@ -10,15 +10,12 @@ from transformers.cache_utils import DynamicCache, EncoderDecoderCache
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from config import TRIMMED_MBART_DIR
+from config import DATASET, TRIMMED_MBART_DIR
 
 
 class MBartDecoderCaptioner(nn.Module):
-    ''' mBart Decoder-based Captioner, inspired by GFSLT-VLP: https://github.com/zhoubenjia/GFSLT-VLP
-    
-    This captioner uses the mBart decoder to generate captions directly from query embeddings, treating them as encoder hidden states.
-    We use a simple cross-attention mechanism to attend to the decoder hidden states (queries).
-    '''
+
+
     def __init__(
         self, config: DeformableDetrConfig, vocab_size: int, 
         bos_token_id: int, eos_token_id: int, pad_token_id: int,
@@ -52,7 +49,15 @@ class MBartDecoderCaptioner(nn.Module):
             forced_eos_token_id=eos_token_id,
             scale_embedding=True,
         )
-        self.mbart_decoder = MBartForCausalLM.from_pretrained(TRIMMED_MBART_DIR, config=self.mbart_config, ignore_mismatched_sizes=True)
+        if DATASET == "PERSIAN":
+            cfg = MBartConfig.from_pretrained(TRIMMED_MBART_DIR)
+            if (cfg.d_model, cfg.vocab_size) != (config.d_model, vocab_size) or not 1 <= num_layers <= cfg.decoder_layers:
+                raise ValueError("Incompatible hidden size, compact vocabulary or caption layer count")
+            cfg.decoder_layers = num_layers
+            cfg.dropout = dropout_rate
+            self.mbart_config = cfg
+        self.mbart_decoder = MBartForCausalLM.from_pretrained(
+            TRIMMED_MBART_DIR, config=self.mbart_config, ignore_mismatched_sizes=DATASET != "PERSIAN")
         
         # Cross-attention projection: project concatenated visual and query features to match decoder's expected encoder hidden states
         # We concatenate visual features (from transformer_outputs) with query embeddings for richer representation
@@ -69,15 +74,8 @@ class MBartDecoderCaptioner(nn.Module):
 
 
     def extract_visual_features(self, reference_points, transformer_outputs):
-        ''' Extract visual features from transformer outputs using reference points.
-        
-        Args:
-            reference_points: (B, Q, n_levels, 2) - normalized reference points
-            transformer_outputs: dict containing encoder outputs
-            
-        Returns:
-            visual_features: (B, Q, D) - aggregated visual features
-        '''
+
+       
         batch_size, num_queries, n_levels, _ = reference_points.shape
         if os.environ.get('SLT_NO_VISUAL'):
             enc = transformer_outputs['encoder_last_hidden_state']
@@ -116,17 +114,8 @@ class MBartDecoderCaptioner(nn.Module):
     
     
     def prepare_encoder_hidden_states(self, decoder_hidden_states, reference_points, transformer_outputs):
-        ''' Prepare encoder hidden states for mBart decoder by extracting visual features and concatenating with query embeddings.
-        
-        Args:
-            decoder_hidden_states: (B, Q, D) - query embeddings from DETR decoder
-            reference_points: (B, Q, 2) - reference points for extracting visual features
-            transformer_outputs: dict - outputs from transformer containing encoder hidden states
-            
-        Returns:
-            encoder_hidden_states: (B*Q, 1, D) - prepared encoder hidden states for mBart decoder
-            encoder_attention_mask: (B*Q, 1) - attention mask for encoder hidden states
-        '''
+
+      
         batch_size, num_queries, _ = decoder_hidden_states.shape
         num_events = batch_size * num_queries
         
@@ -147,17 +136,8 @@ class MBartDecoderCaptioner(nn.Module):
     
 
     def forward(self, seq_tokens, decoder_hidden_states, reference_points, transformer_outputs):
-        ''' Forward pass with teacher forcing during training.
-        
-        Args:
-            seq_tokens: (B, Q, max_event_tokens) or (B*Q, max_event_tokens) - ground truth token sequences without BOS
-            decoder_hidden_states: (B, Q, D) - query embeddings from DETR decoder
-            reference_points: (B, Q, 2) - reference points for extracting visual features
-            transformer_outputs: dict - outputs from transformer containing encoder hidden states
-            
-        Returns:
-            outputs: (B, Q, max_event_tokens, vocab_size) - predicted logits for next tokens
-        '''
+
+
         batch_size, num_queries, _ = decoder_hidden_states.shape
         if seq_tokens.dim() == 3: seq_tokens = seq_tokens.view(-1, seq_tokens.size(-1))  # (B*Q, L)
         
@@ -172,6 +152,7 @@ class MBartDecoderCaptioner(nn.Module):
 
         # Forward through MBart decoder
         outputs = self.mbart_decoder(
+            use_cache=False,  # full teacher-forced sequence, no incremental KV cache
             input_ids=input_ids, # (B*Q, max_event_tokens)
             attention_mask=attention_mask, # (B*Q, max_event_tokens)
             encoder_hidden_states=encoder_hidden_states,
@@ -188,22 +169,8 @@ class MBartDecoderCaptioner(nn.Module):
         sample_max: bool = True, temperature: float = 1.0, num_beams: int = 1, 
         top_k: Optional[int] = None, top_p: Optional[float] = None,
     ):
-        ''' Generate captions using HuggingFace's generate method.
-        
-        Args:
-            decoder_hidden_states: (B, Q, D) - query embeddings from DETR decoder
-            reference_points: (B, Q, 2) - reference points for extracting visual features
-            transformer_outputs: dict - transformer outputs containing encoder hidden states
-            sample_max: if True, use greedy decoding; if False, use sampling
-            temperature: sampling temperature
-            num_beams: number of beams for beam search
-            top_k: top-k sampling parameter
-            top_p: nucleus sampling parameter
-            
-        Returns:
-            seq_log_probs: (B, Q, max_event_tokens) - log probabilities of generated sequences
-            seq_tokens: (B, Q, max_event_tokens) - generated token sequences
-        '''
+
+    
         batch_size, num_queries, _ = decoder_hidden_states.shape
         num_events = batch_size * num_queries
         

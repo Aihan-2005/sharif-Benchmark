@@ -110,7 +110,11 @@ class DeformableDetrModel(DeformableDetrPreTrainedModel): # Re-wired for 1D feat
             nn.init.xavier_uniform_(proj[0].weight, gain=1)
             nn.init.constant_(proj[0].bias, 0)
             
-        for p in self.parameters():
+        from config import DATASET
+        for name, p in self.named_parameters():
+            # Preserve the anatomical graph supplied by CoSign, still trainable.
+            if DATASET == "PERSIAN" and name.startswith("backbone.") and name.endswith(".A"):
+                continue
             if p.dim() > 1: nn.init.xavier_uniform_(p)
 
 

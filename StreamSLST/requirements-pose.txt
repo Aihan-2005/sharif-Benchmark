@@ -1,0 +1,3 @@
+# Also install exactly one of onnxruntime and onnxruntime-gpu.
+rtmlib==0.0.13
+opencv-python-headless==4.11.0.86

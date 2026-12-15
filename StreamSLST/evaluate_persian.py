@@ -7,7 +7,6 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 from sacrebleu.metrics import BLEU, CHRF
 from config import VTT_DIR, SUBSET_JSON
-sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
 from prepare_persian import read_vtt
 
 

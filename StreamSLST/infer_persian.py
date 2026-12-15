@@ -15,7 +15,6 @@ from pdvc import DeformableDetrForObjectDetection
 from persian_tokenizer import load_tokenizer
 from poses.preprocessing import normalize_keypoints, threshold_confidence
 from postprocess import post_process_object_detection
-sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
 from prepare_persian import make_detector, resample, extract_cfr, stream_pose, write_vtt
 
 

@@ -10,6 +10,9 @@ def parse_vtt(vtt_path) -> List[Dict[str, Union[float, str]]]:
     Filters out non-subtitle entries (e.g., '[Music]').
     Returns list of dicts: {'start': float, 'end': float, 'text': str, 'duration': float}
     '''
+    if DATASET == "PERSIAN":
+        from prepare_persian import read_vtt
+        return read_vtt(vtt_path)
     if not os.path.exists(vtt_path):
         raise FileNotFoundError(f'VTT file not found: {vtt_path}')
     
